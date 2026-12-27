@@ -21,7 +21,7 @@ I keep having to write around the `fs` module:
 - fileExists
   - tests if a file exists by path
 - ls
-  - list contents of folders, with options like recursion and regex-matching
+  - list contents of folders, with options like recursion and matching by regex or function
 - mkdir
   - create a folder (won't error if it already exists)
 - rm
@@ -75,6 +75,20 @@ const tree = await ls("/path/to/folder", {
   fullPaths: true, // provide the full path, including /path/to/folder
   entities: FsEntities.all, // enum: files = 1, folders = 2, all = 3
   match: /\.js$/   // regex to match files you're interested in (*.js here)
+});
+// match can also be a function, which is given the path relative to the
+// folder being listed and returns true to include it
+const shortPaths = await ls("/path/to/folder", {
+  recurse: true,
+  match: p => p.length < 20
+});
+// matchAny includes entries matched by at least one regex / function
+const scripts = await ls("/path/to/folder", {
+  matchAny: [ /\.js$/, p => p.endsWith(".ts") ]
+});
+// matchAll only includes entries matched by every regex / function
+const specs = await ls("/path/to/folder", {
+  matchAll: [ /\.ts$/, p => p.includes(".spec.") ]
 });
 
 // existence

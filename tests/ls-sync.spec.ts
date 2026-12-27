@@ -490,6 +490,123 @@ describe(`lsSync`, () => {
     });
   });
 
+  describe(`matching with functions, matchAny and matchAll`, () => {
+    async function createSandbox() {
+      const sandbox = await Sandbox.create();
+      await sandbox.writeFile("a.js", "");
+      await sandbox.writeFile("a.spec.js", "");
+      await sandbox.writeFile("b.ts", "");
+      await sandbox.writeFile("sub/a.ts", "");
+      await sandbox.writeFile("sub/c.txt", "");
+      return sandbox;
+    }
+
+    const
+      subA = path.join("sub", "a.ts"),
+      subC = path.join("sub", "c.txt"),
+      isTypescript = (p: string) => p.endsWith(".ts"),
+      startsWithA = (p: string) => path.basename(p).startsWith("a");
+
+    [
+      {
+        label: `match: function`,
+        options: { match: isTypescript },
+        expected: [ "b.ts", subA ]
+      },
+      {
+        label: `match: array of regex and function (any)`,
+        options: { match: [ /\.txt$/, isTypescript ] },
+        expected: [ "b.ts", subA, subC ]
+      },
+      {
+        label: `matchAny`,
+        options: { matchAny: [ /\.txt$/, isTypescript ] },
+        expected: [ "b.ts", subA, subC ]
+      },
+      {
+        label: `matchAll`,
+        options: { matchAll: [ /\.js$/, startsWithA, /spec/ ] },
+        expected: [ "a.spec.js" ]
+      },
+      {
+        label: `match, matchAny and matchAll together`,
+        options: {
+          match: startsWithA,
+          matchAny: [ /\.js$/, isTypescript ],
+          matchAll: [ /a/, (p: string) => !p.includes("spec") ]
+        },
+        expected: [ "a.js", subA ]
+      },
+      {
+        label: `matchAny with exclude`,
+        options: { matchAny: [ /\.js$/, isTypescript ], exclude: /^sub/ },
+        expected: [ "a.js", "a.spec.js", "b.ts" ]
+      },
+      {
+        label: `empty matchAny and matchAll (no filtering)`,
+        options: { matchAny: [], matchAll: [] },
+        expected: [ "a.js", "a.spec.js", "b.ts", subA, subC ]
+      }
+    ].forEach(({ label, options, expected }) => {
+      it(`should support ${label}`, async () => {
+        // Arrange
+        const sandbox = await createSandbox();
+        // Act
+        const result = lsSync(sandbox.path, {
+          recurse: true,
+          entities: FsEntities.files,
+          ...options
+        });
+        // Assert
+        expect(result)
+          .toBeEquivalentTo(expected);
+      });
+    });
+
+    it(`should provide the relative path to functions, even when fullPaths is set`, async () => {
+      // Arrange
+      const
+        sandbox = await createSandbox(),
+        seen: string[] = [];
+      // Act
+      const result = lsSync(sandbox.path, {
+        recurse: true,
+        fullPaths: true,
+        entities: FsEntities.files,
+        match: p => {
+          seen.push(p);
+          return p === subA;
+        }
+      });
+      // Assert
+      expect(result)
+        .toEqual([ sandbox.fullPathFor(subA) ]);
+      expect(seen)
+        .toBeEquivalentTo([ "a.js", "a.spec.js", "b.ts", subA, subC ]);
+    });
+
+    [ "a.js", subA ].forEach(target => {
+      it(`should surface an error thrown by a function (${target})`, async () => {
+        // Arrange
+        const
+          sandbox = await createSandbox(),
+          options = {
+            recurse: true,
+            match: (p: string) => {
+              if (p === target) {
+                throw new Error("filter failed");
+              }
+              return true;
+            }
+          };
+        // Act
+        // Assert
+        expect(() => lsSync(sandbox.path, options))
+          .toThrow("filter failed");
+      });
+    });
+  });
+
   afterAll(async () => {
     await Sandbox.destroyAll();
   });
