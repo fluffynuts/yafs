@@ -20,8 +20,8 @@ I keep having to write around the `fs` module:
   - tests if a folder exists by path
 - fileExists
   - tests if a file exists by path
-- ls
-  - list contents of folders, with options like recursion and regex-matching
+- ls, lsSync
+  - list folder contents recursively or filter paths with regular expressions and functions
 - mkdir
   - create a folder (won't error if it already exists)
 - rm
@@ -94,3 +94,24 @@ const text = await readTextFile("/path/to/file.txt");
 await writeTextFile("/path/to/file.txt", "hello, world!\nthis is nice");
 await writeFile("/path/to/binary", Buffer.from([20, 21, 42]));
 ```
+
+## Filtering paths with `ls` and `lsSync`
+
+Each filter sees the path relative to the starting folder, even when
+`fullPaths` is true. A matcher can be a regular expression or a function
+that takes this path and returns a boolean.
+
+```javascript
+const sources = await ls("src", {
+  recurse: true,
+  entities: FsEntities.files,
+  matchAny: [ /\.js$/, p => p.endsWith(".ts") ],
+  matchAll: [ /^app/, p => !p.includes(".spec.") ],
+  exclude: /\.d\.ts$/
+});
+```
+
+All supplied filters must pass. `match` accepts a single matcher or an array
+of alternatives. `matchAny` requires at least one match, and `matchAll`
+requires every matcher to pass. An empty `matchAny` accepts no paths.
+An empty `match` or `matchAll` leaves the results unchanged.

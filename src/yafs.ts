@@ -343,6 +343,7 @@ export enum FsEntities {
 }
 
 export type ErrorHandler = (e: NodeJS.ErrnoException) => Promise<void> | void;
+export type LsMatcher = RegExp | ((relativePath: string) => boolean);
 
 export interface LsOptions {
     /**
@@ -357,14 +358,20 @@ export interface LsOptions {
      */
     entities?: FsEntities;
     /**
-     * RegEx to match for inclusion on any part of the full path for
-     * each entry that is found whilst traversing the filesystem
+     * Match paths relative to the starting folder, even with fullPaths.
+     * An array accepts any match. An empty array applies no filter.
      */
-    match?: RegExp | RegExp[],
-
+    match?: LsMatcher | LsMatcher[];
     /**
-     * RegEx to match for exclusion on any part of the full path for
-     * each entry that is found whilst traversing the filesystem
+     * Require at least one of these matchers to accept the relative path.
+     */
+    matchAny?: LsMatcher[];
+    /**
+     * Require every matcher to accept the relative path.
+     */
+    matchAll?: LsMatcher[];
+    /**
+     * Exclude entries whose relative paths match any of these expressions.
      */
     exclude?: RegExp | RegExp[],
 
@@ -402,27 +409,23 @@ export interface LsOptions {
     stopOnFirstMatch?: boolean;
 }
 
-function resolveMatches(opts: LsOptions): RegExp[] {
-    return resolveRegExpArray(opts.match);
-}
-
-function resolveExcludes(opts: LsOptions): RegExp[] {
-    return resolveRegExpArray(opts.exclude);
-}
-
-function resolveRegExpArray(
-    value?: RegExp | RegExp[]
-): RegExp[] {
-    if (!value) {
-        return [];
-    }
-    return Array.isArray(value)
-        ? value
-        : [ value ];
+function createPathFilter(opts: LsOptions): SynchronousPathTester {
+    const match = makeSafeArray(opts.match);
+    const exclude = makeSafeArray(opts.exclude);
+    const { matchAny, matchAll } = opts;
+    return relativePath => {
+        const matches = (matcher: LsMatcher) => typeof matcher === "function"
+            ? matcher(relativePath)
+            : !!relativePath.match(matcher);
+        return (!match.length || match.some(matches))
+            && (!matchAny || matchAny.some(matches))
+            && (!matchAll || matchAll.every(matches))
+            && !exclude.some(matches);
+    };
 }
 
 function makeSafeArray<T>(items: T[] | T | undefined): T[] {
-    if (items === undefined) {
+    if (items === undefined || items === null) {
         return [];
     }
     return Array.isArray(items)
@@ -450,8 +453,7 @@ export function lsSync(
 
     const { entities } = options;
     at = path.resolve(at);
-    const matches = resolveMatches(options);
-    const excludes = resolveExcludes(options);
+    const matches = createPathFilter(options);
     options.doNotTraverse = makeSafeArray(options.doNotTraverse);
 
     const tester = (fullPath: string) => {
@@ -461,15 +463,7 @@ export function lsSync(
                 ? fileExistsSync : folderExistsSync;
             accepted = accepted && isMatch(fullPath)
         }
-        const relativePath = path.relative(at, fullPath);
-        let matched = !matches.length;
-        for (const m of matches) {
-            matched = matched || !!relativePath.match(m);
-        }
-        for (const e of excludes) {
-            matched = matched && !relativePath.match(e);
-        }
-        return accepted && matched;
+        return accepted && matches(path.relative(at, fullPath));
     };
 
     const result = lsInternalSync(
@@ -500,8 +494,7 @@ export async function ls(
 
     at = path.resolve(at);
 
-    const matches = resolveMatches(options);
-    const excludes = resolveExcludes(options);
+    const matches = createPathFilter(options);
     options.doNotTraverse = makeSafeArray(options.doNotTraverse);
 
     const tester = async (fullPath: string) => {
@@ -511,15 +504,7 @@ export async function ls(
                 ? fileExists : folderExists;
             accepted = accepted && await isMatch(fullPath)
         }
-        const relativePath = path.relative(at, fullPath);
-        let matched = !matches.length;
-        for (const m of matches) {
-            matched = matched || !!relativePath.match(m);
-        }
-        for (const e of excludes) {
-            matched = matched && !relativePath.match(e);
-        }
-        return accepted && matched;
+        return accepted && matches(path.relative(at, fullPath));
     };
 
     const result = await lsInternal(
@@ -637,7 +622,7 @@ function lsInternal(
     if (maxDepth !== undefined && currentDepth > maxDepth) {
         return Promise.resolve([]);
     }
-    return new Promise(async (resolve, reject) => {
+    return new Promise((resolve, reject) => {
         fs.readdir(at, async (err, data: string[]) => {
             if (err) {
                 if (!onError) {
@@ -650,6 +635,10 @@ function lsInternal(
                     return reject(e);
                 }
             }
+            resolve(collect(data));
+        });
+
+        async function collect(data: string[]): Promise<string[]> {
             const result: string[] = [];
             data.sort();
             const subFolders: string[] = [];
@@ -658,7 +647,7 @@ function lsInternal(
                 if (await tester(fullPath)) {
                     result.push(fullPath);
                     if (stopOnFirstMatch) {
-                        return resolve(result);
+                        return result;
                     }
                 }
                 if (!recurse) {
@@ -692,8 +681,8 @@ function lsInternal(
                 result.push.apply(result, subs);
             }
             result.sort();
-            resolve(result);
-        });
+            return result;
+        }
     });
 
     function prependAt(s: string): string {
